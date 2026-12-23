@@ -13,6 +13,9 @@ in the git history only.
   namespace to the referenced file. The clause was parsed and then ignored, so unprefixed names
   there ended up in the including file's `default namespace`, or in none. A `default namespace` now
   also reaches a referenced file in the XML syntax.
+- **Compact syntax:** a quoted identifier (`\list`, `\start`) is the name without its backslash and
+  never a keyword. The backslash used to stay in the name, so `element \list { … }` matched no
+  document.
 
 ## [0.2.6] - 2026-11-11
 
