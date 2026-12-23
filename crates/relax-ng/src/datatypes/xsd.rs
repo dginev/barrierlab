@@ -63,7 +63,7 @@ impl DatatypeLibrary for XsdLibrary {
         let patterns_ok = patterns.is_empty()
             || patterns
                 .iter()
-                .any(|(_, pattern)| compiled_pattern(pattern).is_match(value.trim_ascii()));
+                .any(|(_, pattern)| pattern_matches(pattern, value.trim_ascii()));
         let enumerations_ok = enumerations.is_empty()
             || enumerations.iter().any(|(_, literal)| {
                 kind.parse(literal, context)
@@ -1085,23 +1085,24 @@ thread_local! {
     static PATTERN_CACHE: RefCell<HashMap<String, Regex>> = RefCell::new(HashMap::new());
 }
 
-/// The compiled, anchored regex for `pattern`, compiled once per thread.
-/// `validate_params` already rejected any `pattern` facet that doesn't
-/// compile, so compiling always succeeds in practice. `Regex` clones share
-/// their compiled program, so a cache hit is a hash lookup plus a refcount.
-fn compiled_pattern(pattern: &str) -> Regex {
+/// Whether all of `value` matches `pattern`, which is compiled once per
+/// thread. `validate_params` already rejected any `pattern` facet that
+/// doesn't compile, so compiling always succeeds in practice. The regex is
+/// used in place: every clone of a `Regex` would build its own match cache.
+fn pattern_matches(pattern: &str, value: &str) -> bool {
     PATTERN_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         if let Some(regex) = cache.get(pattern) {
-            return regex.clone();
+            return regex.is_match(value);
         }
         let regex = Regex::new(&format!("^(?:{})$", xsd_regex_to_rust(pattern)))
             .expect("validated by validate_params");
         if cache.len() >= PATTERN_CACHE_LIMIT {
             cache.clear();
         }
-        cache.insert(pattern.to_owned(), regex.clone());
-        regex
+        let matches = regex.is_match(value);
+        cache.insert(pattern.to_owned(), regex);
+        matches
     })
 }
 

@@ -608,6 +608,34 @@ mod tests {
         }
     }
 
+    /// Many literals are looked up instead of compared; `token` and
+    /// `string` keep their equality, and other branches still count.
+    #[test]
+    fn many_literals_match_as_each_would() {
+        let compiled = schema(
+            r#"start = element a { attribute v {
+                 "a b" | "c" | "d" | "e" | "f" | "g" | "h" | string "i  j" | string " k"
+                 | xsd:integer | list { "l", ("m" | "n")+ }
+               } }"#,
+        );
+        let registry = DatatypeRegistry::new();
+        let valid = |value: &str| {
+            let mut v = StreamValidator::<()>::new(&compiled, &registry).unwrap();
+            let attribute = (name("v"), value.to_owned());
+            v.start_element(name("a"), [attribute], [], None).unwrap();
+            v.end_element().unwrap();
+            v.finish().unwrap().is_empty()
+        };
+        for value in [
+            "a b", " a\n b ", "c", " c ", "h", "i  j", " k", "12", "l m n",
+        ] {
+            assert!(valid(value), "{value:?}");
+        }
+        for value in ["ab", "a", "", "i j", " i  j", "k", "x", "l", "l c"] {
+            assert!(!valid(value), "{value:?}");
+        }
+    }
+
     #[test]
     fn misuse_is_an_explicit_error() {
         let compiled = schema("start = element a { empty }");

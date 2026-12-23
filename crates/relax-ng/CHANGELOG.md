@@ -17,6 +17,9 @@ in the git history only.
   `id`, `href`, `title`; `attribute * { text }`) is derived once, not once per value. Values that
   never repeat used to be derived anew past the 1,024-value memo. A 26 MB HTML page with 239,000
   elements validates in 87 ms instead of 853 ms; findings are unchanged.
+- **Validator:** a `choice` with eight or more literals looks a value up in a set instead of
+  comparing it with every literal, and a `pattern` facet no longer clones its compiled expression
+  for each value. A `list` of 20,000 tokens against 400 literals takes 0.02 s instead of 2.2 s.
 
 ### Fixed
 
