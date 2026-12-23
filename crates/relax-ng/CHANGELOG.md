@@ -7,6 +7,12 @@ in the git history only.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Compact syntax:** a quoted identifier (`\list`, `\start`) is the name without its backslash and
+  never a keyword. The backslash used to stay in the name, so `element \list { … }` matched no
+  document.
+
 ## [0.2.6] - 2026-11-11
 
 ### Changed
