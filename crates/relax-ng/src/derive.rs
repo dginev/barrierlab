@@ -84,6 +84,9 @@ struct Facts {
     structurally_nullable: Option<bool>,
     wants_text: Option<bool>,
     accepts_text: Option<bool>,
+    compares_text: Option<bool>,
+    /// The derivative by any text, where none is compared.
+    text_deriv: Option<Id>,
     closed: Option<Id>,
 }
 
@@ -639,6 +642,33 @@ impl<'s> Interner<'s> {
         result
     }
 
+    /// Whether the derivative of `id` by a text can depend on what the text
+    /// says: a `data`, `value` or `list` is reachable without crossing an
+    /// `element`. If not, only `text` can match, and one derivative serves
+    /// every text.
+    fn compares_text(&mut self, id: Id) -> bool {
+        if let Some(known) = self.facts[id as usize].compares_text {
+            return known;
+        }
+        let result = match self.node(id) {
+            Node::Empty | Node::NotAllowed | Node::Text => false,
+            Node::Leaf(Leaf(pattern)) => matches!(
+                pattern,
+                Pattern::Data { .. } | Pattern::Value { .. } | Pattern::List(_)
+            ),
+            Node::Choice(values) | Node::Group(values) | Node::Interleave(values) => {
+                values.iter().any(|&value| self.compares_text(value))
+            }
+            Node::OneOrMore(inner) => self.compares_text(inner),
+            Node::Ref(position) => {
+                let target = self.ref_target(position);
+                self.compares_text(target)
+            }
+        };
+        self.facts[id as usize].compares_text = Some(result);
+        result
+    }
+
     /// The closed form of a `group` position a later position's event was
     /// matched past: standard concatenation-derivative rule, D(A·B)'s
     /// "skip A" branch is D(B), so A is fixed to `empty` and cannot match
@@ -777,7 +807,15 @@ impl<'s> Interner<'s> {
                 if !self.accepts_text(id) {
                     return NOT_ALLOWED;
                 }
-                self.deriv_uncached(id, event)
+                if self.compares_text(id) {
+                    return self.deriv_uncached(id, event);
+                }
+                if let Some(known) = self.facts[id as usize].text_deriv {
+                    return known;
+                }
+                let result = self.deriv_uncached(id, event);
+                self.facts[id as usize].text_deriv = Some(result);
+                result
             }
         }
     }

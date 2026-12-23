@@ -7,6 +7,11 @@ in the git history only.
 
 ## [Unreleased]
 
+### Changed
+
+- **Validator:** the derivative by a text is kept where the pattern compares no text (no `data`,
+  `value` or `list` in reach), instead of being derived again for every text.
+
 ## [0.2.6] - 2026-11-11
 
 ### Changed
