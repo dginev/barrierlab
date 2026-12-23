@@ -462,6 +462,36 @@ mod tests {
     }
 
     #[test]
+    fn an_untyped_alternative_does_not_hide_a_value_constraint() {
+        // `id` may be any text, but only `x` opens the branch with a child:
+        // the value must not be ignored, in whichever order values arrive.
+        let schema = schema(
+            r#"element list { element item {
+                 attribute id { text } | ( attribute id { "x" }, element sub { empty } )
+               }* }"#,
+        );
+        let registry = DatatypeRegistry::new();
+        let findings = |items: &[(&str, bool)]| {
+            let mut v = StreamValidator::<()>::new(&schema, &registry).unwrap();
+            v.start_element(name("list"), [], [], None).unwrap();
+            for (value, child) in items {
+                v.start_element(name("item"), [(name("id"), (*value).to_owned())], [], None)
+                    .unwrap();
+                if *child {
+                    v.start_element(name("sub"), [], [], None).unwrap();
+                    v.end_element().unwrap();
+                }
+                v.end_element().unwrap();
+            }
+            v.end_element().unwrap();
+            v.finish().unwrap().len()
+        };
+        assert_eq!(findings(&[("y", false), ("x", true), ("x", false)]), 0);
+        assert_eq!(findings(&[("x", true), ("y", true)]), 1);
+        assert_eq!(findings(&[("y", true), ("x", true)]), 1);
+    }
+
+    #[test]
     fn many_distinct_attribute_values_past_the_memo_cap_still_validate() {
         // More distinct values than the derivative memo keeps: the findings
         // for a bad value must be the same whether it was memoised (early)

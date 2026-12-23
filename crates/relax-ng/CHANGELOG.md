@@ -7,6 +7,13 @@ in the git history only.
 
 ## [Unreleased]
 
+### Changed
+
+- **Validator:** an attribute whose content is plain `text` in every pattern that can match it (most
+  `id`, `href`, `title`; `attribute * { text }`) is derived once, not once per value. Values that
+  never repeat used to be derived anew past the 1,024-value memo. A 26 MB HTML page with 239,000
+  elements validates in 87 ms instead of 853 ms; findings are unchanged.
+
 ## [0.2.6] - 2026-11-11
 
 ### Changed
