@@ -636,6 +636,34 @@ mod tests {
         }
     }
 
+    /// One derivative serves every text only where no text is compared.
+    #[test]
+    fn the_same_state_judges_each_text_it_compares() {
+        let compiled = schema(
+            r#"start = element r { (m | n)* }
+               m = element m { text, element x { empty }? }
+               n = element n { "one" | xsd:integer | (text, element x { empty }) }"#,
+        );
+        let registry = DatatypeRegistry::new();
+        let mut v = StreamValidator::<&str>::new(&compiled, &registry).unwrap();
+        v.start_element(name("r"), [], [], None).unwrap();
+        for (element, text, valid) in [
+            ("m", "one", true),
+            ("n", "one", true),
+            ("m", "two", true),
+            ("n", "two", false),
+            ("n", "2", true),
+            ("n", "one", true),
+        ] {
+            let before = v.errors.len();
+            v.start_element(name(element), [], [], Some(text)).unwrap();
+            v.text(text).unwrap();
+            v.end_element().unwrap();
+            assert_eq!(v.errors.len() == before, valid, "{element} {text}");
+        }
+        v.end_element().unwrap();
+    }
+
     #[test]
     fn misuse_is_an_explicit_error() {
         let compiled = schema("start = element a { empty }");

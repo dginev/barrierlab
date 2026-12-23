@@ -20,6 +20,8 @@ in the git history only.
 - **Validator:** a `choice` with eight or more literals looks a value up in a set instead of
   comparing it with every literal, and a `pattern` facet no longer clones its compiled expression
   for each value. A `list` of 20,000 tokens against 400 literals takes 0.2 s instead of 2.3 s.
+- **Validator:** the derivative by a text is kept where the pattern compares no text (no `data`,
+  `value` or `list` in reach), instead of being derived again for every text.
 
 ### Fixed
 
