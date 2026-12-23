@@ -7,6 +7,13 @@ in the git history only.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Memory:** the validator drops derivative states that no open element needs once they hold more
+  than 4 million operands (about 16 MiB). Every distinct combination of attributes is a state of its
+  own, so a document that mixes many optional attributes made memory grow with its size. Findings
+  are unchanged.
+
 ## [0.2.6] - 2026-11-11
 
 ### Changed

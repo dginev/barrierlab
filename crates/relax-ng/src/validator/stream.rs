@@ -138,6 +138,12 @@ impl<'s, L: Clone> StreamValidator<'s, L> {
             self.skipping += 1;
             return Ok(());
         }
+        // Between elements only the open ones hold pattern ids.
+        if self.interner.is_oversized() {
+            let open = self.stack.iter_mut().map(|frame| &mut frame.pattern);
+            self.interner
+                .compact(std::iter::once(&mut self.start).chain(open));
+        }
         let name_id = self.interner.name_id(&name);
         let (matched, parent_recovered) = if let Some(parent) = self.stack.last_mut() {
             flush(
@@ -459,6 +465,55 @@ mod tests {
             validator.start_element(name("a"), [], [], None),
             Err(StreamError::SecondRoot)
         );
+    }
+
+    /// Every combination of optional attributes is a state of its own. The
+    /// interner drops the ones no open element needs; that must change
+    /// neither the findings nor their order, also below open elements.
+    #[test]
+    fn dropping_unneeded_states_changes_no_finding() {
+        let schema = schema(
+            r#"start = item
+               item = element item {
+                 attribute a { text }?, attribute b { "1" }?, attribute c { text }?,
+                 attribute d { text }?, attribute e { text }?, attribute f { text }?,
+                 attribute g { text }, item*, element end { empty }?
+               }"#,
+        );
+        let registry = DatatypeRegistry::new();
+        let run = |max_operands: Option<usize>| {
+            let mut v = StreamValidator::<usize>::new(&schema, &registry).unwrap();
+            if let Some(max) = max_operands {
+                v.interner.set_max_operands(max);
+            }
+            let mut most = 0;
+            for i in 0..600_usize {
+                let attributes = ["a", "b", "c", "d", "e", "f", "g"]
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(bit, _)| i * 37 >> bit & 1 == 1)
+                    .map(|(bit, local)| (name(local), (1 + i % (bit + 1)).to_string()));
+                v.start_element(name("item"), attributes, [], Some(i))
+                    .unwrap();
+                if i % 5 == 0 && i % 3 != 0 {
+                    v.start_element(name("end"), [], [], Some(i)).unwrap();
+                    v.end_element().unwrap();
+                }
+                if i % 3 != 0 {
+                    v.end_element().unwrap();
+                }
+                most = most.max(v.interner.operands());
+            }
+            for _ in 0..200 {
+                v.end_element().unwrap();
+            }
+            (v.finish().unwrap(), most)
+        };
+        let (all, kept) = run(None);
+        let (findings, bounded) = run(Some(64));
+        assert!(!all.is_empty());
+        assert_eq!(findings, all);
+        assert!(bounded < kept, "{bounded} < {kept}");
     }
 
     #[test]
