@@ -162,8 +162,10 @@ impl Hasher for IdHasher {
 const MAX_MEMOISED_VALUES: usize = 1024;
 
 /// Operands of interned composites kept before the states no open element
-/// needs are dropped ([`Interner::compact`]): 16 MiB of ids, plus memos.
-const MAX_OPERANDS: usize = 4 << 20;
+/// needs are dropped ([`Interner::compact`]): about 17 MB in all, most of it
+/// the memos that come with each state (240,000 MathML elements with random
+/// attributes; a limit 16 times higher took 272 MB and was no faster).
+const MAX_OPERANDS: usize = 1 << 18;
 
 type IdMap<K, V> = HashMap<K, V, BuildHasherDefault<IdHasher>>;
 
