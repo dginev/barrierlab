@@ -491,7 +491,7 @@ mod tests {
                 let attributes = ["a", "b", "c", "d", "e", "f", "g"]
                     .into_iter()
                     .enumerate()
-                    .filter(|(bit, _)| i * 37 >> bit & 1 == 1)
+                    .filter(|(bit, _)| ((i * 37) >> bit) & 1 == 1)
                     .map(|(bit, local)| (name(local), (1 + i % (bit + 1)).to_string()));
                 v.start_element(name("item"), attributes, [], Some(i))
                     .unwrap();
