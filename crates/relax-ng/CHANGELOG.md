@@ -7,6 +7,11 @@ in the git history only.
 
 ## [Unreleased]
 
+### Changed
+
+- **Validator:** element and attribute names met lately are recognized by comparison, without
+  hashing the name and its namespace again.
+
 ## [0.2.6] - 2026-11-11
 
 ### Changed

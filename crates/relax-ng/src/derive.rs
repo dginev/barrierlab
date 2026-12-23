@@ -77,6 +77,26 @@ impl Hash for Leaf<'_> {
     }
 }
 
+/// The context id of an element without namespace bindings.
+const NO_BINDINGS: u32 = u32::MAX;
+
+/// Slots for the names met lately: 2 to this power.
+const RECENT_NAMES_BITS: u32 = 9;
+
+/// A slot picked from the lengths and three bytes of the local name.
+fn recent_slot(name: &ExpandedName) -> usize {
+    let local = name.local.as_bytes();
+    let byte = |at: usize| u64::from(local.get(at).copied().unwrap_or_default());
+    let namespace = name.namespace.as_ref().map_or(0, String::len);
+    let key = byte(0)
+        | byte(local.len() / 2) << 8
+        | byte(local.len().wrapping_sub(1)) << 16
+        | (local.len() as u64) << 24
+        | (namespace as u64) << 32;
+    // Fibonacci hashing: the high bits depend on every bit of the key.
+    (key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - RECENT_NAMES_BITS)) as usize
+}
+
 /// Facts about one node, each computed the first time it is asked for.
 #[derive(Clone, Copy, Default)]
 struct Facts {
@@ -259,6 +279,10 @@ pub(crate) struct Interner<'s> {
     /// Each definition's interned body, by position.
     ref_targets: Vec<Option<Id>>,
     names: KeyedMap<ExpandedName, u32>,
+    /// Names met lately, each at its [`recent_slot`]: a document uses few
+    /// names many times, and comparing one is cheaper than hashing it. A
+    /// name that loses its slot to another is still in `names`.
+    recent_names: Vec<Option<(ExpandedName, u32)>>,
     contexts: KeyedMap<Vec<(String, String)>, u32>,
     element_derivs: IdMap<(Id, u32), Id>,
     element_contents: IdMap<(Id, u32), Option<Id>>,
@@ -283,6 +307,7 @@ impl<'s> Interner<'s> {
             schema_ids: IdMap::default(),
             ref_targets: vec![None; definitions.len()],
             names: KeyedMap::new(),
+            recent_names: vec![None; 1 << RECENT_NAMES_BITS],
             contexts: KeyedMap::new(),
             element_derivs: IdMap::default(),
             element_contents: IdMap::default(),
@@ -315,6 +340,18 @@ impl<'s> Interner<'s> {
 
     /// The id for a document name, so memo keys stay small.
     pub(crate) fn name_id(&mut self, name: &ExpandedName) -> u32 {
+        let slot = recent_slot(name);
+        if let Some((recent, id)) = &self.recent_names[slot]
+            && recent == name
+        {
+            return *id;
+        }
+        let id = self.name_id_hashed(name);
+        self.recent_names[slot] = Some((name.clone(), id));
+        id
+    }
+
+    fn name_id_hashed(&mut self, name: &ExpandedName) -> u32 {
         let hash = self.names.hash_of(name);
         if let Some(&id) = self.names.get_hashed(hash, name) {
             return id;
@@ -328,11 +365,15 @@ impl<'s> Interner<'s> {
     /// are only reused under the same bindings, since `QName`-typed values
     /// resolve against them.
     pub(crate) fn context_id(&mut self, bindings: &[(String, String)]) -> u32 {
+        if bindings.is_empty() {
+            return NO_BINDINGS;
+        }
         let hash = self.contexts.hash_of(bindings);
         if let Some(&id) = self.contexts.get_hashed(hash, bindings) {
             return id;
         }
         let id = u32::try_from(self.contexts.len()).expect("fewer than 2^32 contexts");
+        assert_ne!(id, NO_BINDINGS);
         self.contexts.insert_hashed(hash, bindings.to_vec(), id);
         id
     }
