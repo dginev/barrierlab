@@ -7,6 +7,15 @@ in the git history only.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Validation:** several elements of the same name in one content model, told apart by their
+  attributes or content, now keep their order and number. `a*, b?` with both an `element s` also
+  accepted `b` before `a` and `b` twice: a child was matched against the content of all candidates
+  at once and the parent moved on as if it had been each of them.
+- **Validation:** an element that contains only white space also matches a pattern for no content
+  (specification 6.2.7) when another branch accepts the text but needs more after it.
+
 ## [0.2.6] - 2026-11-11
 
 ### Changed
