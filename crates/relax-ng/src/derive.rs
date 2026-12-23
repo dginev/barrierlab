@@ -263,9 +263,13 @@ pub(crate) struct Interner<'s> {
     element_derivs: IdMap<(Id, u32), Id>,
     element_contents: IdMap<(Id, u32), Option<Id>>,
     attribute_known: IdMap<(Id, u32), bool>,
+    attribute_value_matters: IdMap<(Id, u32), bool>,
     /// Seeds the hashes of attribute values, shared by all value maps.
     value_state: RandomState,
     attribute_derivs: IdMap<(Id, u32, u32), KeyedMap<Box<str>, Id>>,
+    /// The attribute derivatives no value can change
+    /// ([`Self::attribute_value_matters`]).
+    untyped_attribute_derivs: IdMap<(Id, u32), Id>,
     /// Recovery only ([`Self::recovery_contents`]): every `element` pattern
     /// of the schema, collected on first use.
     all_elements: Option<Vec<&'s Pattern>>,
@@ -287,8 +291,10 @@ impl<'s> Interner<'s> {
             element_derivs: IdMap::default(),
             element_contents: IdMap::default(),
             attribute_known: IdMap::default(),
+            attribute_value_matters: IdMap::default(),
             value_state: RandomState::new(),
             attribute_derivs: IdMap::default(),
+            untyped_attribute_derivs: IdMap::default(),
             all_elements: None,
             recovery_contents: IdMap::default(),
         };
@@ -742,6 +748,16 @@ impl<'s> Interner<'s> {
                 self.element_derivs.insert((id, name_id), result);
                 result
             }
+            Event::Attribute { name, name_id, .. }
+                if !self.attribute_value_matters(id, name, name_id) =>
+            {
+                if let Some(&known) = self.untyped_attribute_derivs.get(&(id, name_id)) {
+                    return known;
+                }
+                let result = self.deriv_uncached(id, event);
+                self.untyped_attribute_derivs.insert((id, name_id), result);
+                result
+            }
             Event::Attribute {
                 name_id,
                 value,
@@ -1050,6 +1066,56 @@ impl<'s> Interner<'s> {
         };
         self.attribute_known.insert((id, name_id), result);
         result
+    }
+
+    /// Whether the derivative of `id` by an attribute `name` can depend on
+    /// its value: some `attribute` reachable in `id` with a matching name
+    /// class has content other than plain `text`. If not (`attribute * {
+    /// text }`, most `id`/`href`/`title`s), one derivative serves every
+    /// value, and ids or URLs that never repeat cost no value lookup.
+    fn attribute_value_matters(&mut self, id: Id, name: &ExpandedName, name_id: u32) -> bool {
+        if let Some(&known) = self.attribute_value_matters.get(&(id, name_id)) {
+            return known;
+        }
+        let result = match self.node(id) {
+            Node::Leaf(Leaf(Pattern::Attribute {
+                name: name_class,
+                body,
+                ..
+            })) => {
+                name_class_matches(name_class, &name.namespace, &name.local) && {
+                    let body = self.intern(&body[0]);
+                    !self.is_plain_text(body)
+                }
+            }
+            Node::Group(values) | Node::Interleave(values) | Node::Choice(values) => values
+                .iter()
+                .any(|&value| self.attribute_value_matters(value, name, name_id)),
+            Node::OneOrMore(inner) => self.attribute_value_matters(inner, name, name_id),
+            Node::Ref(position) => {
+                self.definitions
+                    .may_reach_attribute_at(position, &name.local)
+                    && {
+                        let target = self.ref_target(position);
+                        self.attribute_value_matters(target, name, name_id)
+                    }
+            }
+            _ => false,
+        };
+        self.attribute_value_matters.insert((id, name_id), result);
+        result
+    }
+
+    /// Whether `id` is `text`, also behind `ref`s: every value matches it.
+    fn is_plain_text(&mut self, id: Id) -> bool {
+        match self.node(id) {
+            Node::Text => true,
+            Node::Ref(position) => {
+                let target = self.ref_target(position);
+                self.is_plain_text(target)
+            }
+            _ => false,
+        }
     }
 
     /// The union (a `choice`) of the content of every `element` reachable

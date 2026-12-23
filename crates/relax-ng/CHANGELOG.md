@@ -16,6 +16,12 @@ in the git history only.
 - **Compact syntax:** a quoted identifier (`\list`, `\start`) is the name without its backslash and
   never a keyword. The backslash used to stay in the name, so `element \list { … }` matched no
   document.
+### Changed
+
+- **Validator:** an attribute whose content is plain `text` in every pattern that can match it (most
+  `id`, `href`, `title`; `attribute * { text }`) is derived once, not once per value. Values that
+  never repeat used to be derived anew past the 1,024-value memo. A 26 MB HTML page with 239,000
+  elements validates in 87 ms instead of 853 ms; findings are unchanged.
 
 ## [0.2.6] - 2026-11-11
 
