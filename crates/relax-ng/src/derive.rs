@@ -1095,7 +1095,7 @@ impl<'s> Interner<'s> {
         if derived != NOT_ALLOWED && self.structurally_nullable(derived) {
             return true;
         }
-        value.trim().is_empty() && !self.wants_text(id)
+        value.trim_ascii().is_empty() && !self.wants_text(id)
     }
 
     /// Whether some `attribute` reachable in `id` (through the same

@@ -7,6 +7,10 @@ in the git history only.
 
 ## [Unreleased]
 
+### Added
+
+- **API:** `StreamValidator::findings` gives the findings so far, so a caller can stop early.
+
 ### Changed
 
 - **Validator:** an attribute whose content is plain `text` in every pattern that can match it (most
@@ -27,9 +31,9 @@ in the git history only.
   about 17 MB. Every distinct combination of attributes is a state of its
   own, so a document that mixes many optional attributes made memory grow with its size. Findings
   are unchanged.
-### Added
-
-- **API:** `StreamValidator::findings` gives the findings so far, so a caller can stop early.
+- **Whitespace:** only XML's whitespace characters count as whitespace. A no-break space or another
+  Unicode space between elements, or inside an element whose content is `empty`, was ignored; it is
+  now reported as unexpected text. XSD values are trimmed the same way.
 
 ## [0.2.6] - 2026-11-11
 
