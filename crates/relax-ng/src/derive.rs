@@ -87,14 +87,20 @@ struct Facts {
     closed: Option<Id>,
 }
 
-/// One event a pattern is derived by. `group` is sequential for child
-/// elements and text, unordered for attributes.
+/// One way a child element can start: what it must contain, and what then
+/// may follow it in its parent. The two belong together: which `element`
+/// pattern a child matches shows only in its attributes and content, and
+/// that decides what may come next.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Start {
+    pub(crate) content: Id,
+    pub(crate) after: Id,
+}
+
+/// One event a pattern is derived by. `group` is sequential for text,
+/// unordered for attributes.
 #[derive(Clone, Copy)]
 enum Event<'e> {
-    Element {
-        name: &'e ExpandedName,
-        name_id: u32,
-    },
     Attribute {
         name: &'e ExpandedName,
         name_id: u32,
@@ -271,8 +277,7 @@ pub(crate) struct Interner<'s> {
     ref_targets: Vec<Option<Id>>,
     names: KeyedMap<ExpandedName, u32>,
     contexts: KeyedMap<Vec<(String, String)>, u32>,
-    element_derivs: IdMap<(Id, u32), Id>,
-    element_contents: IdMap<(Id, u32), Option<Id>>,
+    starts: IdMap<(Id, u32), Rc<[Start]>>,
     attribute_known: IdMap<(Id, u32), bool>,
     attribute_value_matters: IdMap<(Id, u32), bool>,
     /// Seeds the hashes of attribute values, shared by all value maps.
@@ -302,8 +307,7 @@ impl<'s> Interner<'s> {
             ref_targets: vec![None; definitions.len()],
             names: KeyedMap::new(),
             contexts: KeyedMap::new(),
-            element_derivs: IdMap::default(),
-            element_contents: IdMap::default(),
+            starts: IdMap::default(),
             attribute_known: IdMap::default(),
             attribute_value_matters: IdMap::default(),
             value_state: RandomState::new(),
@@ -486,7 +490,7 @@ impl<'s> Interner<'s> {
     /// `choice` without `notAllowed` branches, nested choices flattened and
     /// duplicates dropped (first occurrence kept); a single branch stands
     /// for itself.
-    fn choice(&mut self, values: Vec<Id>) -> Id {
+    pub(crate) fn choice(&mut self, values: Vec<Id>) -> Id {
         // Short lists are checked linearly; HTML's content-model choices
         // run to over a hundred branches, so longer ones use a set.
         const LINEAR: usize = 16;
@@ -753,18 +757,106 @@ impl<'s> Interner<'s> {
         result
     }
 
-    /// The derivative of `id` by a child element named `name` (just the
-    /// name: the child's own content is validated separately).
+    /// Every way a child element named `name` can start in `id`; none if no
+    /// position allows it. No two have the same content or the same rest:
+    /// those are one, with a `choice` of the other half.
+    ///
+    /// In a `group` a position is only reachable once every earlier one is
+    /// structurally satisfied, and the earlier ones are closed in the rest.
+    pub(crate) fn starts(&mut self, id: Id, name: &ExpandedName, name_id: u32) -> Rc<[Start]> {
+        if let Some(known) = self.starts.get(&(id, name_id)) {
+            return Rc::clone(known);
+        }
+        let mut found = Vec::new();
+        let node = self.node(id);
+        let sequential = matches!(node, Node::Group(_));
+        match node {
+            Node::Leaf(Leaf(Pattern::Element {
+                name: name_class,
+                body,
+                ..
+            })) => {
+                if name_class_matches(name_class, &name.namespace, &name.local) {
+                    found.push(Start {
+                        content: self.intern(&body[0]),
+                        after: EMPTY,
+                    });
+                }
+            }
+            Node::Choice(values) => {
+                for &value in values.iter() {
+                    found.extend_from_slice(&self.starts(value, name, name_id));
+                }
+            }
+            Node::Group(values) | Node::Interleave(values) => {
+                for (index, &value) in values.iter().enumerate() {
+                    for start in self.starts(value, name, name_id).iter() {
+                        let mut rest = values.to_vec();
+                        rest[index] = start.after;
+                        let after = if sequential {
+                            for earlier in rest.iter_mut().take(index) {
+                                *earlier = self.closed(*earlier);
+                            }
+                            self.group(rest)
+                        } else {
+                            self.interleave(rest)
+                        };
+                        found.push(Start { after, ..*start });
+                    }
+                    if sequential && !self.structurally_nullable(value) {
+                        break;
+                    }
+                }
+            }
+            // Consume one occurrence now, then either continue or stop.
+            Node::OneOrMore(inner) => {
+                let again = self.choice(vec![id, EMPTY]);
+                for start in self.starts(inner, name, name_id).iter() {
+                    let after = self.group(vec![start.after, again]);
+                    found.push(Start { after, ..*start });
+                }
+            }
+            Node::Ref(position) if self.definitions.may_reach_element_at(position, &name.local) => {
+                let target = self.ref_target(position);
+                found.extend_from_slice(&self.starts(target, name, name_id));
+            }
+            _ => {}
+        }
+        if found.len() > 1 {
+            let by_after = self.united(found.iter().map(|start| (start.after, start.content)));
+            let by_content = self.united(by_after.iter().map(|&(after, content)| (content, after)));
+            let start = |(content, after)| Start { content, after };
+            found = by_content.into_iter().map(start).collect();
+        }
+        let found: Rc<[Start]> = found.into();
+        self.starts.insert((id, name_id), Rc::clone(&found));
+        found
+    }
+
+    /// Makes one pair of all pairs with the same first pattern, in the order
+    /// of their first occurrence: the second is the `choice` of theirs.
+    fn united(&mut self, pairs: impl Iterator<Item = (Id, Id)>) -> Vec<(Id, Id)> {
+        let mut positions: IdMap<Id, usize> = IdMap::default();
+        let mut united: Vec<(Id, Vec<Id>)> = Vec::new();
+        for (first, second) in pairs {
+            let position = *positions.entry(first).or_insert(united.len());
+            if position == united.len() {
+                united.push((first, Vec::new()));
+            }
+            united[position].1.push(second);
+        }
+        united
+            .into_iter()
+            .map(|(first, seconds)| (first, self.choice(seconds)))
+            .collect()
+    }
+
+    /// What may follow a child element named `name`, whatever it contains.
     #[cfg(test)]
     pub(crate) fn deriv_element(&mut self, id: Id, name: &ExpandedName) -> Id {
         let name_id = self.name_id(name);
-        self.deriv_element_by_id(id, name, name_id)
-    }
-
-    /// [`Self::deriv_element`] for a name already interned with
-    /// [`Self::name_id`], so the caller hashes each document name once.
-    pub(crate) fn deriv_element_by_id(&mut self, id: Id, name: &ExpandedName, name_id: u32) -> Id {
-        self.deriv(id, Event::Element { name, name_id })
+        let starts = self.starts(id, name, name_id);
+        self.choice(starts.iter().map(|start| start.after).collect())
     }
 
     /// The derivative of `id` by an attribute. `context_id` must be
@@ -813,14 +905,6 @@ impl<'s> Interner<'s> {
 
     fn deriv(&mut self, id: Id, event: Event<'_>) -> Id {
         match event {
-            Event::Element { name_id, .. } => {
-                if let Some(&known) = self.element_derivs.get(&(id, name_id)) {
-                    return known;
-                }
-                let result = self.deriv_uncached(id, event);
-                self.element_derivs.insert((id, name_id), result);
-                result
-            }
             Event::Attribute { name, name_id, .. }
                 if !self.attribute_value_matters(id, name, name_id) =>
             {
@@ -898,9 +982,6 @@ impl<'s> Interner<'s> {
             }
             Node::Ref(position) => {
                 let may_match = match event {
-                    Event::Element { name, .. } => {
-                        self.definitions.may_reach_element_at(position, &name.local)
-                    }
                     Event::Attribute { name, .. } => self
                         .definitions
                         .may_reach_attribute_at(position, &name.local),
@@ -954,12 +1035,6 @@ impl<'s> Interner<'s> {
 
     fn deriv_leaf(&mut self, pattern: &'s Pattern, event: Event<'_>) -> Id {
         let matched = match (pattern, event) {
-            (
-                Pattern::Element {
-                    name: name_class, ..
-                },
-                Event::Element { name, .. },
-            ) => name_class_matches(name_class, &name.namespace, &name.local),
             (
                 Pattern::Attribute {
                     name: name_class,
@@ -1189,63 +1264,6 @@ impl<'s> Interner<'s> {
             }
             _ => false,
         }
-    }
-
-    /// The union (a `choice`) of the content of every `element` reachable
-    /// in `id` whose name class matches `name` — through the same positions
-    /// an element derivative looks at — or `None` if there is none.
-    pub(crate) fn element_contents(&mut self, id: Id, name: &ExpandedName) -> Option<Id> {
-        let name_id = self.name_id(name);
-        self.element_contents_by_id(id, name, name_id)
-    }
-
-    /// [`Self::element_contents`] for a name already interned with
-    /// [`Self::name_id`].
-    pub(crate) fn element_contents_by_id(
-        &mut self,
-        id: Id,
-        name: &ExpandedName,
-        name_id: u32,
-    ) -> Option<Id> {
-        if let Some(&known) = self.element_contents.get(&(id, name_id)) {
-            return known;
-        }
-        let mut found = Vec::new();
-        match self.node(id) {
-            Node::Leaf(Leaf(Pattern::Element {
-                name: name_class,
-                body,
-                ..
-            })) => {
-                if name_class_matches(name_class, &name.namespace, &name.local) {
-                    found.push(self.intern(&body[0]));
-                }
-            }
-            Node::Choice(values) | Node::Interleave(values) => {
-                for &value in values.iter() {
-                    found.extend(self.element_contents_by_id(value, name, name_id));
-                }
-            }
-            Node::Group(values) => {
-                for &value in values.iter() {
-                    found.extend(self.element_contents_by_id(value, name, name_id));
-                    if !self.structurally_nullable(value) {
-                        break;
-                    }
-                }
-            }
-            Node::OneOrMore(inner) => {
-                found.extend(self.element_contents_by_id(inner, name, name_id));
-            }
-            Node::Ref(position) if self.definitions.may_reach_element_at(position, &name.local) => {
-                let target = self.ref_target(position);
-                found.extend(self.element_contents_by_id(target, name, name_id));
-            }
-            _ => {}
-        }
-        let result = (!found.is_empty()).then(|| self.choice(found));
-        self.element_contents.insert((id, name_id), result);
-        result
     }
 
     /// Error recovery after an element no position allowed: the union (a
