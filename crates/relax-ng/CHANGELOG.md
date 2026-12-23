@@ -22,6 +22,8 @@ in the git history only.
   for each value. A `list` of 20,000 tokens against 400 literals takes 0.2 s instead of 2.3 s.
 - **Validator:** the derivative by a text is kept where the pattern compares no text (no `data`,
   `value` or `list` in reach), instead of being derived again for every text.
+- **Validator:** element and attribute names met lately are recognized by comparison, without
+  hashing the name and its namespace again.
 
 ### Fixed
 
