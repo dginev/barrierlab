@@ -142,6 +142,8 @@ impl std::error::Error for DatatypeError {}
 /// one [`crate::validate`] call.
 pub struct DatatypeRegistry {
     libraries: BTreeMap<String, Box<dyn DatatypeLibrary>>,
+    /// Whether `""` still is this crate's own built-in library.
+    native_builtin: bool,
 }
 
 impl DatatypeRegistry {
@@ -162,7 +164,10 @@ impl DatatypeRegistry {
     pub fn builtin_only() -> Self {
         let mut libraries: BTreeMap<String, Box<dyn DatatypeLibrary>> = BTreeMap::new();
         libraries.insert(String::new(), Box::new(builtin::BuiltinLibrary));
-        Self { libraries }
+        Self {
+            libraries,
+            native_builtin: true,
+        }
     }
 
     /// Registers `library` under `library_uri`, replacing any previous
@@ -173,8 +178,14 @@ impl DatatypeRegistry {
         library_uri: impl Into<String>,
         library: impl DatatypeLibrary + 'static,
     ) -> &mut Self {
-        self.libraries.insert(library_uri.into(), Box::new(library));
+        let library_uri = library_uri.into();
+        self.native_builtin &= !library_uri.is_empty();
+        self.libraries.insert(library_uri, Box::new(library));
         self
+    }
+
+    pub(crate) fn has_native_builtin(&self) -> bool {
+        self.native_builtin
     }
 
     pub(crate) fn get(&self, library_uri: &str) -> Option<&dyn DatatypeLibrary> {

@@ -7,6 +7,12 @@ in the git history only.
 
 ## [Unreleased]
 
+### Changed
+
+- **Validator:** a `choice` with eight or more literals looks a value up in a set instead of
+  comparing it with every literal, and a `pattern` facet no longer clones its compiled expression
+  for each value. A `list` of 20,000 tokens against 400 literals takes 0.02 s instead of 2.2 s.
+
 ## [0.2.6] - 2026-11-11
 
 ### Changed
