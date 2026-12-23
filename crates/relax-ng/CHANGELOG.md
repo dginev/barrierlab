@@ -7,6 +7,12 @@ in the git history only.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Whitespace:** only XML's whitespace characters count as whitespace. A no-break space or another
+  Unicode space between elements, or inside an element whose content is `empty`, was ignored; it is
+  now reported as unexpected text. XSD values are trimmed the same way.
+
 ## [0.2.6] - 2026-11-11
 
 ### Changed

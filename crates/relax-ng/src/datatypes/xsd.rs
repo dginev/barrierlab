@@ -63,7 +63,7 @@ impl DatatypeLibrary for XsdLibrary {
         let patterns_ok = patterns.is_empty()
             || patterns
                 .iter()
-                .any(|(_, pattern)| compiled_pattern(pattern).is_match(value.trim()));
+                .any(|(_, pattern)| compiled_pattern(pattern).is_match(value.trim_ascii()));
         let enumerations_ok = enumerations.is_empty()
             || enumerations.iter().any(|(_, literal)| {
                 kind.parse(literal, context)
@@ -250,7 +250,7 @@ impl TypeKind {
                 min,
                 max,
             } => {
-                let decimal = Decimal::parse(value.trim())?;
+                let decimal = Decimal::parse(value.trim_ascii())?;
                 if integer_only && !decimal.fraction_digits.is_empty() {
                     return None;
                 }
@@ -272,17 +272,17 @@ impl TypeKind {
                 }
                 Some(Value::Decimal(decimal))
             }
-            TypeKind::Float => parse_xsd_float(value.trim()).map(Value::Float),
-            TypeKind::Double => parse_xsd_float(value.trim()).map(Value::Float),
-            TypeKind::Duration => Duration::parse(value.trim()).map(Value::Duration),
-            TypeKind::Temporal(shape) => Temporal::parse(shape, value.trim()).map(Value::Temporal),
-            TypeKind::Binary(BinaryShape::Hex) => {
-                is_hex_binary(value.trim()).then(|| Value::Text(normalize_case(value.trim())))
+            TypeKind::Float => parse_xsd_float(value.trim_ascii()).map(Value::Float),
+            TypeKind::Double => parse_xsd_float(value.trim_ascii()).map(Value::Float),
+            TypeKind::Duration => Duration::parse(value.trim_ascii()).map(Value::Duration),
+            TypeKind::Temporal(shape) => {
+                Temporal::parse(shape, value.trim_ascii()).map(Value::Temporal)
             }
-            TypeKind::Binary(BinaryShape::Base64) => {
-                is_base64_binary(value.trim()).then(|| Value::Text(collapse_whitespace(value)))
-            }
-            TypeKind::QNameLike => parse_qname(value.trim(), context).map(Value::QName),
+            TypeKind::Binary(BinaryShape::Hex) => is_hex_binary(value.trim_ascii())
+                .then(|| Value::Text(normalize_case(value.trim_ascii()))),
+            TypeKind::Binary(BinaryShape::Base64) => is_base64_binary(value.trim_ascii())
+                .then(|| Value::Text(collapse_whitespace(value))),
+            TypeKind::QNameLike => parse_qname(value.trim_ascii(), context).map(Value::QName),
         }
     }
 }
@@ -445,7 +445,7 @@ fn is_language_tag(value: &str) -> bool {
 // ---------------------------------------------------------------------
 
 fn parse_boolean(value: &str) -> Option<bool> {
-    match value.trim() {
+    match value.trim_ascii() {
         "true" | "1" => Some(true),
         "false" | "0" => Some(false),
         _ => None,
