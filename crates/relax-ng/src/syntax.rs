@@ -1314,14 +1314,17 @@ impl CompactParser {
     }
     /// `word` followed by a string literal `href` and an optional `inherit
     /// = prefix` — the pairing both `external`'s and `include`'s syntax
-    /// share.
+    /// share. Without the clause the referenced file inherits this file's
+    /// `default namespace`.
     fn href_and_inherit_namespace(
         &mut self,
         word: &str,
     ) -> Result<(String, Option<String>), ParseError> {
         self.word(word)?;
         let href = self.string()?;
-        let inherit_namespace = self.inherit_namespace()?;
+        let inherit_namespace = self
+            .inherit_namespace()?
+            .or_else(|| self.context.default_namespace.clone());
         Ok((href, inherit_namespace))
     }
     fn datatype_parts(&self, name: String) -> (String, Option<String>) {

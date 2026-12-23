@@ -7,6 +7,13 @@ in the git history only.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Compact syntax:** `include "…" inherit = prefix` and `external "…" inherit = prefix` hand that
+  namespace to the referenced file. The clause was parsed and then ignored, so unprefixed names
+  there ended up in the including file's `default namespace`, or in none. A `default namespace` now
+  also reaches a referenced file in the XML syntax.
+
 ## [0.2.6] - 2026-11-11
 
 ### Changed

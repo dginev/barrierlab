@@ -3,7 +3,9 @@ use std::fmt;
 use std::sync::Arc;
 
 use crate::SchemaResolver;
-use crate::grammar::{Combine, Grammar, GrammarItem, NameClass, Pattern, Root, SchemaDocument};
+use crate::grammar::{
+    Combine, Context, Grammar, GrammarItem, NameClass, Pattern, Root, SchemaDocument,
+};
 use crate::syntax::parse_with_inherited_ns;
 
 /// A parsed schema after composition/simplification (RELAX NG spec §4):
@@ -586,6 +588,17 @@ fn collect_items(
     Ok((starts, definitions))
 }
 
+/// The namespace an `include`/`externalRef` hands to the file it names, for
+/// names there without one of their own: what the reference itself says
+/// (which the compact syntax fills in from `inherit = prefix` or `default
+/// namespace`), else the nearest `ns` of the XML syntax.
+fn namespace_for_reference(
+    inherit_namespace: &Option<String>,
+    context: &Context,
+) -> Option<String> {
+    inherit_namespace.clone().or_else(|| context.ns.clone())
+}
+
 fn flatten_items(
     items: &[GrammarItem],
     resolver: &impl SchemaResolver,
@@ -599,14 +612,15 @@ fn flatten_items(
             }
             GrammarItem::Include {
                 href,
+                inherit_namespace,
                 body,
                 context,
-                ..
             } => {
                 let key = format!("{}::{href}", context.base_uri);
                 if !loading.insert(key.clone()) {
                     return Err(SchemaError::new("include cycle"));
                 }
+                let inherited = namespace_for_reference(inherit_namespace, context);
                 let result = resolver
                     .resolve(href, &context.base_uri)
                     .map_err(|error| SchemaError::new(error.to_string()))
@@ -618,8 +632,8 @@ fn flatten_items(
                         // element's own compact-syntax `default namespace`.
                         parse_with_inherited_ns(
                             &source,
-                            context.ns.clone(),
-                            context.default_namespace.clone(),
+                            inherited.clone(),
+                            inherited,
                         )
                         .map_err(|error| SchemaError::new(error.to_string()))
                     })
@@ -848,7 +862,11 @@ fn simplify_pattern(
             check_builtin_datatype_constraints(datatype, datatype_library, false)?;
             pattern.clone()
         }
-        Pattern::ExternalRef { href, context, .. } => {
+        Pattern::ExternalRef {
+            href,
+            inherit_namespace,
+            context,
+        } => {
             let key = format!("{}::{href}", context.base_uri);
             if !loading.insert(key.clone()) {
                 return Err(SchemaError::new("externalRef cycle"));
@@ -860,6 +878,7 @@ fn simplify_pattern(
             // the result without an early `?` so `loading.remove` always
             // runs first, success or failure, mirroring `Include`'s
             // (already-correct) handling above.
+            let inherited = namespace_for_reference(inherit_namespace, context);
             let result = resolver
                 .resolve(href, &context.base_uri)
                 .map_err(|error| SchemaError::new(error.to_string()))
@@ -869,12 +888,8 @@ fn simplify_pattern(
                     // (compact-syntax-specific, see
                     // `parse_with_inherited_ns`'s doc comment) this
                     // element's own compact-syntax `default namespace`.
-                    parse_with_inherited_ns(
-                        &source,
-                        context.ns.clone(),
-                        context.default_namespace.clone(),
-                    )
-                    .map_err(|error| SchemaError::new(error.to_string()))
+                    parse_with_inherited_ns(&source, inherited.clone(), inherited)
+                        .map_err(|error| SchemaError::new(error.to_string()))
                 })
                 .and_then(|resolved| match resolved.root {
                     Root::Pattern(value) => simplify_pattern(
@@ -1840,6 +1855,77 @@ mod tests {
         let compiled = simplify(&schema, &resolver).expect("schema simplifies");
         assert!(compiled.has_start());
         assert_eq!(compiled.definition_count(), 1);
+    }
+
+    /// Element names a schema accepts as `<root><child/></root>`, with both
+    /// elements in `namespace`.
+    struct Tree(&'static str, &'static str, bool);
+    impl crate::Element for Tree {
+        type Location = ();
+        fn name(&self) -> crate::ExpandedName {
+            crate::ExpandedName::new(Some(self.0), self.1)
+        }
+        fn attributes(&self) -> impl Iterator<Item = (crate::ExpandedName, String)> {
+            std::iter::empty()
+        }
+        fn children(&self) -> impl Iterator<Item = crate::Content<Self>> {
+            self.2
+                .then_some(crate::Content::Element(Tree(self.0, "child", false)))
+                .into_iter()
+        }
+    }
+
+    /// `inherit = prefix` names the namespace the referenced file inherits,
+    /// for `include` and `external`, and it wins over `default namespace`.
+    /// It was parsed and then dropped, so every unprefixed name in the
+    /// referenced file (MathML 3's `mathml3-strict-content.rnc`, included
+    /// with `inherit = m`) landed in no namespace. Checked against jing.
+    #[test]
+    fn inherit_names_the_namespace_of_the_referenced_file() {
+        let resolver = Resolver(BTreeMap::from([
+            (
+                "define.rnc".into(),
+                SchemaSource::new(
+                    "child = element child { empty }",
+                    "memory:/define.rnc",
+                    SchemaSyntax::Compact,
+                ),
+            ),
+            (
+                "pattern.rnc".into(),
+                SchemaSource::new(
+                    "element child { empty }",
+                    "memory:/pattern.rnc",
+                    SchemaSyntax::Compact,
+                ),
+            ),
+            (
+                "define.rng".into(),
+                SchemaSource::new(
+                    "<grammar xmlns=\"http://relaxng.org/ns/structure/1.0\"><define name=\"child\">\
+                     <element name=\"child\"><empty/></element></define></grammar>",
+                    "memory:/define.rng",
+                    SchemaSyntax::Xml,
+                ),
+            ),
+        ]));
+        let registry = crate::DatatypeRegistry::new();
+        for schema in [
+            "namespace m = \"urn:m\"\ninclude \"define.rnc\" inherit = m\n\
+             start = element m:root { child }",
+            "default namespace = \"urn:other\"\nnamespace m = \"urn:m\"\n\
+             include \"define.rnc\" inherit = m\nstart = element m:root { child }",
+            "namespace m = \"urn:m\"\ninclude \"define.rng\" inherit = m\n\
+             start = element m:root { child }",
+            "default namespace = \"urn:m\"\ninclude \"define.rng\"\nstart = element root { child }",
+            "namespace m = \"urn:m\"\n\
+             start = element m:root { external \"pattern.rnc\" inherit = m }",
+        ] {
+            let compiled = simplify(&compact(schema), &resolver).expect("schema simplifies");
+            let errors = crate::validate(&compiled, &registry, &Tree("urn:m", "root", true))
+                .expect("no datatypes used");
+            assert!(errors.is_empty(), "{schema}\n{errors:?}");
+        }
     }
 
     /// Regression test: found via `html-conform`'s Phase 05d integration —
