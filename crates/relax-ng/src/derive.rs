@@ -167,6 +167,11 @@ const MAX_MEMOISED_VALUES: usize = 1024;
 /// attributes; a limit 16 times higher took 272 MB and was no faster).
 const MAX_OPERANDS: usize = 1 << 18;
 
+/// What one document name counts towards [`MAX_OPERANDS`]: the name itself
+/// and its memos. A wildcard (`attribute * { text }`) accepts any number of
+/// different names.
+const NAME_OPERANDS: usize = 16;
+
 type IdMap<K, V> = HashMap<K, V, BuildHasherDefault<IdHasher>>;
 
 /// A map for keys that come from the document (names, attribute values,
@@ -388,6 +393,7 @@ impl<'s> Interner<'s> {
         }
         let id = u32::try_from(self.names.len()).expect("fewer than 2^32 distinct names");
         self.names.insert_hashed(hash, name.clone(), id);
+        self.operands += NAME_OPERANDS;
         id
     }
 
