@@ -7,6 +7,10 @@ in the git history only.
 
 ## [Unreleased]
 
+### Added
+
+- **API:** `StreamValidator::findings` gives the findings so far, so a caller can stop early.
+
 ## [0.2.6] - 2026-11-11
 
 ### Changed
