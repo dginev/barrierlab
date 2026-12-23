@@ -27,6 +27,9 @@ in the git history only.
   about 17 MB. Every distinct combination of attributes is a state of its
   own, so a document that mixes many optional attributes made memory grow with its size. Findings
   are unchanged.
+### Added
+
+- **API:** `StreamValidator::findings` gives the findings so far, so a caller can stop early.
 
 ## [0.2.6] - 2026-11-11
 

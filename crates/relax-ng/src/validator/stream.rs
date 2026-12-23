@@ -274,8 +274,9 @@ impl<'s, L: Clone> StreamValidator<'s, L> {
         self.skipping > 0
     }
 
-    /// The findings so far.
-    pub(crate) fn findings(&self) -> &[ValidationError<L>] {
+    /// The findings so far, so a caller can report early or stop after enough
+    /// of them instead of validating the rest of the document.
+    pub fn findings(&self) -> &[ValidationError<L>] {
         &self.errors
     }
 
