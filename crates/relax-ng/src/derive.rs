@@ -161,6 +161,10 @@ impl Hasher for IdHasher {
 /// Most distinct attribute values memoised per (pattern, name, bindings).
 const MAX_MEMOISED_VALUES: usize = 1024;
 
+/// Operands of interned composites kept before the states no open element
+/// needs are dropped ([`Interner::compact`]): 16 MiB of ids, plus memos.
+const MAX_OPERANDS: usize = 4 << 20;
+
 type IdMap<K, V> = HashMap<K, V, BuildHasherDefault<IdHasher>>;
 
 /// A map for keys that come from the document (names, attribute values,
@@ -274,6 +278,9 @@ pub(crate) struct Interner<'s> {
     /// of the schema, collected on first use.
     all_elements: Option<Vec<&'s Pattern>>,
     recovery_contents: IdMap<u32, Option<Id>>,
+    /// Operands held by `nodes`, and how many are too many.
+    operands: usize,
+    max_operands: usize,
 }
 
 impl<'s> Interner<'s> {
@@ -297,6 +304,8 @@ impl<'s> Interner<'s> {
             untyped_attribute_derivs: IdMap::default(),
             all_elements: None,
             recovery_contents: IdMap::default(),
+            operands: 0,
+            max_operands: MAX_OPERANDS,
         };
         for node in [Node::Empty, Node::NotAllowed, Node::Text] {
             interner.node_id(node);
@@ -309,10 +318,66 @@ impl<'s> Interner<'s> {
             return id;
         }
         let id = Id::try_from(self.nodes.len()).expect("fewer than 2^32 distinct patterns");
+        self.operands += 1 + operands(&node).len();
         self.nodes.push(node.clone());
         self.facts.push(Facts::default());
         self.ids.insert(node, id);
         id
+    }
+
+    /// Whether [`Self::compact`] is due.
+    pub(crate) fn is_oversized(&self) -> bool {
+        self.operands > self.max_operands
+    }
+
+    #[cfg(test)]
+    pub(crate) fn operands(&self) -> usize {
+        self.operands
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_max_operands(&mut self, max_operands: usize) {
+        self.max_operands = max_operands;
+    }
+
+    /// Forgets every pattern not reachable from `live`, and every memo and
+    /// name; rewrites `live` to the new ids. Every other id becomes invalid.
+    ///
+    /// Each distinct combination of attributes is a state of its own, so a
+    /// document can force as many as it has elements. Dropping them only
+    /// costs recomputation: a memo is never needed for a result.
+    pub(crate) fn compact<'i>(&mut self, live: impl Iterator<Item = &'i mut Id>) {
+        let mut fresh = Self::new(self.definitions, self.registry);
+        let mut moved = IdMap::default();
+        for id in live {
+            *id = self.copy_into(&mut fresh, &mut moved, *id);
+        }
+        // What is live cannot be dropped: with many open elements, wait
+        // until as much again was added, so the copying stays linear.
+        fresh.max_operands = self.max_operands.max(2 * fresh.operands);
+        *self = fresh;
+    }
+
+    fn copy_into(&self, fresh: &mut Self, moved: &mut IdMap<Id, Id>, id: Id) -> Id {
+        if let Some(&known) = moved.get(&id) {
+            return known;
+        }
+        let node = self.node(id);
+        let copied: Rc<[Id]> = operands(&node)
+            .iter()
+            .map(|&operand| self.copy_into(fresh, moved, operand))
+            .collect();
+        let copy = fresh.node_id(match node {
+            Node::Choice(_) => Node::Choice(copied),
+            Node::Group(_) => Node::Group(copied),
+            Node::Interleave(_) => Node::Interleave(copied),
+            Node::OneOrMore(_) => Node::OneOrMore(copied[0]),
+            node @ (Node::Empty | Node::NotAllowed | Node::Text | Node::Leaf(_) | Node::Ref(_)) => {
+                node
+            }
+        });
+        moved.insert(id, copy);
+        copy
     }
 
     fn node(&self, id: Id) -> Node<'s> {
@@ -1217,6 +1282,15 @@ impl<'s> Interner<'s> {
         let result = (!found.is_empty()).then(|| self.choice(found));
         self.recovery_contents.insert(name_id, result);
         result
+    }
+}
+
+/// The ids a composite node is built from.
+fn operands<'n>(node: &'n Node<'_>) -> &'n [Id] {
+    match node {
+        Node::Choice(values) | Node::Group(values) | Node::Interleave(values) => values,
+        Node::OneOrMore(inner) => std::slice::from_ref(inner),
+        Node::Empty | Node::NotAllowed | Node::Text | Node::Leaf(_) | Node::Ref(_) => &[],
     }
 }
 

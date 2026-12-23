@@ -22,6 +22,10 @@ in the git history only.
   `id`, `href`, `title`; `attribute * { text }`) is derived once, not once per value. Values that
   never repeat used to be derived anew past the 1,024-value memo. A 26 MB HTML page with 239,000
   elements validates in 87 ms instead of 853 ms; findings are unchanged.
+- **Memory:** the validator drops derivative states that no open element needs once they hold more
+  than 4 million operands (about 16 MiB). Every distinct combination of attributes is a state of its
+  own, so a document that mixes many optional attributes made memory grow with its size. Findings
+  are unchanged.
 
 ## [0.2.6] - 2026-11-11
 
