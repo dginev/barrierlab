@@ -162,7 +162,7 @@ fn xml_context(node: Node<'_, '_>, parent: &Context) -> Result<Context, ParseErr
     // the `SchemaResolver`'s job; this only tracks *which* base a given
     // node's `href` should be resolved against).
     let base_uri = match node.attribute(("http://www.w3.org/XML/1998/namespace", "base")) {
-        Some(value) => resolve_relative_reference(&parent.base_uri, value.trim()),
+        Some(value) => resolve_relative_reference(&parent.base_uri, value.trim_ascii()),
         None => parent.base_uri.clone(),
     };
     Ok(Context {
@@ -277,7 +277,8 @@ fn attribute(node: Node<'_, '_>, name: &str) -> Option<String> {
 /// attributes — per XML attribute-value normalization their leading and
 /// trailing whitespace must be stripped before comparison.
 fn token_attribute(node: Node<'_, '_>, name: &str) -> Option<String> {
-    node.attribute(name).map(|value| value.trim().to_owned())
+    node.attribute(name)
+        .map(|value| value.trim_ascii().to_owned())
 }
 
 fn require_attribute_value(value: Option<String>, name: &str) -> Result<String, ParseError> {
@@ -679,7 +680,7 @@ fn xml_name_class(node: Node<'_, '_>, context: Context) -> Result<NameClass, Par
     match node.tag_name().name() {
         "name" => {
             require_no_child_elements(node, &[])?;
-            let raw = node.text().unwrap_or_default().trim().to_owned();
+            let raw = node.text().unwrap_or_default().trim_ascii().to_owned();
             let (lexical, namespace) = resolve_name_lexical(
                 raw,
                 token_attribute(node, "ns"),
@@ -1473,7 +1474,7 @@ fn lex(input: &str) -> Result<Vec<Token>, String> {
     let mut chars = input.chars().peekable();
     while let Some(character) = chars.next() {
         match character {
-            whitespace if whitespace.is_whitespace() => {}
+            whitespace if whitespace.is_ascii_whitespace() => {}
             '#' => {
                 while matches!(chars.peek(), Some(value) if *value != '\n') {
                     chars.next();
@@ -1534,7 +1535,7 @@ fn lex(input: &str) -> Result<Vec<Token>, String> {
                 // is the standalone `except` operator token — this matches
                 // the Compact Syntax spec's longest-match tokenization rule.
                 let mut value = String::from(character);
-                while matches!(chars.peek(), Some(next) if !next.is_whitespace() && !"{}()[],|&?*+=\"'#".contains(*next))
+                while matches!(chars.peek(), Some(next) if !next.is_ascii_whitespace() && !"{}()[],|&?*+=\"'#".contains(*next))
                 {
                     value.push(chars.next().unwrap());
                 }
@@ -1783,6 +1784,31 @@ mod tests {
         };
         assert_eq!(lexical, "bar");
         assert_eq!(namespace.as_deref(), Some("urn:html"));
+    }
+
+    /// §4.2 trims XML's whitespace from names, and the compact syntax
+    /// separates tokens by it. A no-break space is neither.
+    #[test]
+    fn a_no_break_space_is_not_whitespace_in_a_schema() {
+        const RNG: &str = "xmlns=\"http://relaxng.org/ns/structure/1.0\"";
+        for (space, valid) in [(" ", true), ("\n", true), ("\u{a0}", false)] {
+            for (text, syntax) in [
+                (
+                    format!("<element {RNG} name=\"{space}a\"><empty/></element>"),
+                    SchemaSyntax::Xml,
+                ),
+                (
+                    format!("<element {RNG}><name>{space}a</name><empty/></element>"),
+                    SchemaSyntax::Xml,
+                ),
+                (
+                    format!("element{space}a {{ empty }}"),
+                    SchemaSyntax::Compact,
+                ),
+            ] {
+                assert_eq!(parse(&source(&text, syntax)).is_ok(), valid, "{text:?}");
+            }
+        }
     }
 
     #[test]

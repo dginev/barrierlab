@@ -15,6 +15,9 @@ in the git history only.
   at once and the parent moved on as if it had been each of them.
 - **Validation:** an element that contains only whitespace also matches a pattern for no content
   (specification 6.2.7) when another branch accepts the text but needs more after it.
+- **Whitespace:** a no-break space or another Unicode space is no longer taken for whitespace.
+  Between elements, or inside an element whose content is `empty`, it was ignored; it is now
+  reported as unexpected text. XSD values and the names in a schema are trimmed the same way.
 
 ## [0.2.7] - 2026-12-25
 

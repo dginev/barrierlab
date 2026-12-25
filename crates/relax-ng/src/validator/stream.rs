@@ -289,7 +289,7 @@ impl<'s, L: Clone> StreamValidator<'s, L> {
         match self.stack.last_mut() {
             Some(_) if text.is_empty() => {}
             Some(frame) => frame.pending.get_or_insert_with(String::new).push_str(text),
-            None if text.trim().is_empty() => {}
+            None if text.trim_ascii().is_empty() => {}
             None => return Err(StreamError::TextOutsideRoot),
         }
         Ok(())
@@ -394,7 +394,7 @@ impl<'s, L: Clone> StreamValidator<'s, L> {
         // an earlier child or one that starts right after this run.
         let strip_whitespace = followed || frame.children > 0;
         frame.children += 1;
-        let blank = text.trim().is_empty();
+        let blank = text.trim_ascii().is_empty();
         if strip_whitespace && blank {
             return;
         }
@@ -536,6 +536,25 @@ mod tests {
             validator.end_element().unwrap();
         }
         assert!(validator.finish().unwrap().is_empty());
+    }
+
+    /// §4.2 and §6.2.7 mean XML's whitespace characters. A no-break space is
+    /// a character like any other.
+    #[test]
+    fn a_no_break_space_is_not_whitespace() {
+        let compiled = schema("start = element a { element b { empty }* }");
+        let registry = DatatypeRegistry::new();
+        for (text, expected) in [(" \t\r\n", 0), ("\u{a0}", 1)] {
+            let mut validator = StreamValidator::<()>::new(&compiled, &registry).unwrap();
+            validator.start_element(name("a"), [], [], None).unwrap();
+            validator.text(text).unwrap();
+            validator.start_element(name("b"), [], [], None).unwrap();
+            validator.text(text).unwrap();
+            validator.end_element().unwrap();
+            validator.end_element().unwrap();
+            // Next to a child and as an element's only content.
+            assert_eq!(validator.finish().unwrap().len(), 2 * expected, "{text:?}");
+        }
     }
 
     #[test]
